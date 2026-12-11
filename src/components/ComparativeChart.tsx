@@ -16,11 +16,8 @@ interface ComparativeChartProps {
 
 type LayerKey = 'all' | 'mood' | 'cycle' | 'energy' | 'symptoms';
 
-interface LineSegment {
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
+interface CurveSegment {
+  d: string;
   dashed: boolean;
 }
 
@@ -50,31 +47,107 @@ function formatSigned(value: number | null): string {
   return `${value}`;
 }
 
-function buildSegments(
+function buildSmoothCurveSegments(
   values: (number | null)[],
   svgWidth: number = 1000,
   svgHeight: number = 300
-): LineSegment[] {
-  const segments: LineSegment[] = [];
+): CurveSegment[] {
   const n = values.length;
-  if (n === 0) return segments;
-
-  let prevIdx: number | null = null;
+  const pts: { idx: number; x: number; y: number }[] = [];
   for (let i = 0; i < n; i++) {
     const val = values[i];
     if (val === null) continue;
-    if (prevIdx !== null) {
-      const prevVal = values[prevIdx] as number;
-      segments.push({
-        x1: ((prevIdx + 0.5) / n) * svgWidth,
-        y1: bipolarToSvgY(prevVal, svgHeight),
-        x2: ((i + 0.5) / n) * svgWidth,
-        y2: bipolarToSvgY(val, svgHeight),
-        dashed: i - prevIdx > 1,
-      });
-    }
-    prevIdx = i;
+    pts.push({
+      idx: i,
+      x: ((i + 0.5) / n) * svgWidth,
+      y: bipolarToSvgY(val, svgHeight),
+    });
   }
+
+  if (pts.length < 2) return [];
+
+  const m = pts.length;
+  const secants: number[] = [];
+  for (let k = 0; k < m - 1; k++) {
+    const dx = pts[k + 1].x - pts[k].x;
+    secants.push(dx !== 0 ? (pts[k + 1].y - pts[k].y) / dx : 0);
+  }
+
+  const tangents: number[] = new Array(m).fill(0);
+  tangents[0] = secants[0];
+  tangents[m - 1] = secants[m - 2];
+
+  for (let k = 1; k < m - 1; k++) {
+    const sPrev = secants[k - 1];
+    const sNext = secants[k];
+    if (sPrev * sNext <= 0) {
+      tangents[k] = 0;
+    } else {
+      const dxPrev = pts[k].x - pts[k - 1].x;
+      const dxNext = pts[k + 1].x - pts[k].x;
+      const w1 = 2 * dxNext + dxPrev;
+      const w2 = dxNext + 2 * dxPrev;
+      tangents[k] = (w1 + w2) / (w1 / sPrev + w2 / sNext);
+    }
+  }
+
+  for (let k = 0; k < m - 1; k++) {
+    const s = secants[k];
+    if (s === 0) {
+      tangents[k] = 0;
+      tangents[k + 1] = 0;
+    } else {
+      const a = tangents[k] / s;
+      const b = tangents[k + 1] / s;
+      const h = Math.hypot(a, b);
+      if (h > 3) {
+        const t = 3 / h;
+        tangents[k] = t * a * s;
+        tangents[k + 1] = t * b * s;
+      }
+    }
+  }
+
+  const minY = bipolarToSvgY(5, svgHeight);
+  const maxY = bipolarToSvgY(-5, svgHeight);
+  const clampY = (y: number) => Math.max(minY, Math.min(maxY, y));
+
+  const segments: CurveSegment[] = [];
+  let currentSolidPath = '';
+
+  for (let k = 0; k < m - 1; k++) {
+    const p1 = pts[k];
+    const p2 = pts[k + 1];
+    const dx = p2.x - p1.x;
+    const cx1 = p1.x + dx / 3;
+    const cy1 = clampY(p1.y + (tangents[k] * dx) / 3);
+    const cx2 = p2.x - dx / 3;
+    const cy2 = clampY(p2.y - (tangents[k + 1] * dx) / 3);
+    const isDashed = p2.idx - p1.idx > 1;
+    const cubicCmd = `C ${cx1.toFixed(2)} ${cy1.toFixed(2)}, ${cx2.toFixed(2)} ${cy2.toFixed(2)}, ${p2.x.toFixed(2)} ${p2.y.toFixed(2)}`;
+
+    if (isDashed) {
+      if (currentSolidPath) {
+        segments.push({ d: currentSolidPath, dashed: false });
+        currentSolidPath = '';
+      }
+      segments.push({
+        d: `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} ${cubicCmd}`,
+        dashed: true,
+      });
+    } else {
+      if (!currentSolidPath) {
+        currentSolidPath = `M ${p1.x.toFixed(2)} ${p1.y.toFixed(2)} ${cubicCmd}`;
+      } else {
+        currentSolidPath += ` ${cubicCmd}`;
+      }
+    }
+  }
+
+  if (currentSolidPath) {
+    segments.push({ d: currentSolidPath, dashed: false });
+  }
+
   return segments;
 }
 
@@ -104,32 +177,32 @@ export function ComparativeChart({
   const showSymptoms = activeLayer === 'all' || activeLayer === 'symptoms';
 
   const moodSegments = useMemo(
-    () => buildSegments(series.map((p) => p.moodBipolar)),
+    () => buildSmoothCurveSegments(series.map((p) => p.moodBipolar)),
     [series]
   );
   const cycleSegments = useMemo(
-    () => buildSegments(series.map((p) => p.cycleIntensity)),
+    () => buildSmoothCurveSegments(series.map((p) => p.cycleIntensity)),
     [series]
   );
   const energySegments = useMemo(
-    () => buildSegments(series.map((p) => p.energyBipolar)),
+    () => buildSmoothCurveSegments(series.map((p) => p.energyBipolar)),
     [series]
   );
   const symptomsSegments = useMemo(
-    () => buildSegments(series.map((p) => p.symptomsBipolar)),
+    () => buildSmoothCurveSegments(series.map((p) => p.symptomsBipolar)),
     [series]
   );
 
   const phaseSegmentsMood = useMemo(
-    () => buildSegments(phaseData.map((p) => p.avgMoodBipolar)),
+    () => buildSmoothCurveSegments(phaseData.map((p) => p.avgMoodBipolar)),
     [phaseData]
   );
   const phaseSegmentsEnergy = useMemo(
-    () => buildSegments(phaseData.map((p) => p.avgEnergyBipolar)),
+    () => buildSmoothCurveSegments(phaseData.map((p) => p.avgEnergyBipolar)),
     [phaseData]
   );
   const phaseSegmentsSymptoms = useMemo(
-    () => buildSegments(phaseData.map((p) => p.avgSymptomsBipolar)),
+    () => buildSmoothCurveSegments(phaseData.map((p) => p.avgSymptomsBipolar)),
     [phaseData]
   );
 
@@ -341,16 +414,15 @@ export function ComparativeChart({
                 {/* Cycle Line (Rosa) */}
                 {showCycle &&
                   cycleSegments.map((seg, i) => (
-                    <line
+                    <path
                       key={`cycle-${i}`}
-                      x1={seg.x1}
-                      y1={seg.y1}
-                      x2={seg.x2}
-                      y2={seg.y2}
+                      d={seg.d}
+                      fill="none"
                       stroke={COLORS.cycle}
-                      strokeWidth={2.25}
+                      strokeWidth={2.5}
                       strokeLinecap="round"
-                      strokeDasharray={seg.dashed ? '4 4' : undefined}
+                      strokeLinejoin="round"
+                      strokeDasharray={seg.dashed ? '5 5' : undefined}
                       vectorEffect="non-scaling-stroke"
                     />
                   ))}
@@ -358,16 +430,15 @@ export function ComparativeChart({
                 {/* Energy Line (Ámbar) */}
                 {showEnergy &&
                   energySegments.map((seg, i) => (
-                    <line
+                    <path
                       key={`energy-${i}`}
-                      x1={seg.x1}
-                      y1={seg.y1}
-                      x2={seg.x2}
-                      y2={seg.y2}
+                      d={seg.d}
+                      fill="none"
                       stroke={COLORS.energy}
-                      strokeWidth={2.25}
+                      strokeWidth={2.5}
                       strokeLinecap="round"
-                      strokeDasharray={seg.dashed ? '4 4' : undefined}
+                      strokeLinejoin="round"
+                      strokeDasharray={seg.dashed ? '5 5' : undefined}
                       vectorEffect="non-scaling-stroke"
                     />
                   ))}
@@ -375,16 +446,15 @@ export function ComparativeChart({
                 {/* Symptoms & Signs Line (Verde menta) */}
                 {showSymptoms &&
                   symptomsSegments.map((seg, i) => (
-                    <line
+                    <path
                       key={`sym-${i}`}
-                      x1={seg.x1}
-                      y1={seg.y1}
-                      x2={seg.x2}
-                      y2={seg.y2}
+                      d={seg.d}
+                      fill="none"
                       stroke={COLORS.symptoms}
-                      strokeWidth={2.25}
+                      strokeWidth={2.5}
                       strokeLinecap="round"
-                      strokeDasharray={seg.dashed ? '4 4' : undefined}
+                      strokeLinejoin="round"
+                      strokeDasharray={seg.dashed ? '5 5' : undefined}
                       vectorEffect="non-scaling-stroke"
                     />
                   ))}
@@ -392,16 +462,15 @@ export function ComparativeChart({
                 {/* Mood Line (Lavanda) */}
                 {showMood &&
                   moodSegments.map((seg, i) => (
-                    <line
+                    <path
                       key={`mood-${i}`}
-                      x1={seg.x1}
-                      y1={seg.y1}
-                      x2={seg.x2}
-                      y2={seg.y2}
+                      d={seg.d}
+                      fill="none"
                       stroke={COLORS.mood}
-                      strokeWidth={2.6}
+                      strokeWidth={2.9}
                       strokeLinecap="round"
-                      strokeDasharray={seg.dashed ? '4 4' : undefined}
+                      strokeLinejoin="round"
+                      strokeDasharray={seg.dashed ? '5 5' : undefined}
                       vectorEffect="non-scaling-stroke"
                     />
                   ))}
@@ -640,44 +709,41 @@ export function ComparativeChart({
                   );
                 })}
                 {phaseSegmentsEnergy.map((seg, i) => (
-                  <line
+                  <path
                     key={`p-e-${i}`}
-                    x1={seg.x1}
-                    y1={seg.y1}
-                    x2={seg.x2}
-                    y2={seg.y2}
+                    d={seg.d}
+                    fill="none"
                     stroke={COLORS.energy}
-                    strokeWidth={2.25}
+                    strokeWidth={2.5}
                     strokeLinecap="round"
-                    strokeDasharray={seg.dashed ? '4 4' : undefined}
+                    strokeLinejoin="round"
+                    strokeDasharray={seg.dashed ? '5 5' : undefined}
                     vectorEffect="non-scaling-stroke"
                   />
                 ))}
                 {phaseSegmentsSymptoms.map((seg, i) => (
-                  <line
+                  <path
                     key={`p-s-${i}`}
-                    x1={seg.x1}
-                    y1={seg.y1}
-                    x2={seg.x2}
-                    y2={seg.y2}
+                    d={seg.d}
+                    fill="none"
                     stroke={COLORS.symptoms}
-                    strokeWidth={2.25}
+                    strokeWidth={2.5}
                     strokeLinecap="round"
-                    strokeDasharray={seg.dashed ? '4 4' : undefined}
+                    strokeLinejoin="round"
+                    strokeDasharray={seg.dashed ? '5 5' : undefined}
                     vectorEffect="non-scaling-stroke"
                   />
                 ))}
                 {phaseSegmentsMood.map((seg, i) => (
-                  <line
+                  <path
                     key={`p-m-${i}`}
-                    x1={seg.x1}
-                    y1={seg.y1}
-                    x2={seg.x2}
-                    y2={seg.y2}
+                    d={seg.d}
+                    fill="none"
                     stroke={COLORS.mood}
-                    strokeWidth={2.5}
+                    strokeWidth={2.9}
                     strokeLinecap="round"
-                    strokeDasharray={seg.dashed ? '4 4' : undefined}
+                    strokeLinejoin="round"
+                    strokeDasharray={seg.dashed ? '5 5' : undefined}
                     vectorEffect="non-scaling-stroke"
                   />
                 ))}
