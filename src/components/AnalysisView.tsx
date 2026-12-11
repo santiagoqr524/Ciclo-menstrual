@@ -7,6 +7,8 @@ import type {
 } from '../types/cycle';
 import {
   buildComparativeSeries,
+  energyLevelToLabel,
+  summarizeCyclePhaseTrends,
   summarizeMonthlyTrends,
 } from '../utils/cycleMath';
 import { ComparativeChart } from './ComparativeChart';
@@ -88,42 +90,67 @@ export function AnalysisView({
   const monthKey = todayISO.slice(0, 7);
   const series = buildComparativeSeries(logsMap, settings, todayISO, rangeDays);
   const trends = summarizeMonthlyTrends(logsMap, settings, monthKey);
+  const cyclePhaseAverages = summarizeCyclePhaseTrends(logsMap, settings, todayISO, 30);
   const latestReport = reports[0];
+
+  const formattedMoodBipolar =
+    trends.avgMoodBipolar !== null
+      ? trends.avgMoodBipolar > 0
+        ? `+${trends.avgMoodBipolar}`
+        : `${trends.avgMoodBipolar}`
+      : '—';
+
+  const formattedEnergySummary =
+    trends.avgEnergyLevel !== null && trends.avgEnergyBipolar !== null
+      ? `${energyLevelToLabel(trends.avgEnergyLevel)} (${
+          trends.avgEnergyBipolar > 0 ? `+${trends.avgEnergyBipolar}` : trends.avgEnergyBipolar
+        })`
+      : '—';
 
   return (
     <div className="space-y-6">
-      {/* KPI strip */}
+      {/* 4-Variable KPI strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <div className="rounded-2xl bg-white border border-[#1F242D]/8 px-4 py-3.5">
-          <p className="text-xs text-[#57606F]">Días registrados</p>
-          <p className="text-2xl font-medium text-[#1F242D] tabular-nums mt-1">
-            {trends.loggedDaysCount}
-          </p>
-        </div>
         <div className="rounded-2xl bg-[#FDF2F4] border border-[#F3BCC8]/60 px-4 py-3.5">
-          <p className="text-xs text-[#8F354D]">Días de periodo</p>
+          <p className="text-xs text-[#8F354D]">Ciclo (periodo)</p>
           <p className="text-2xl font-medium text-[#7D2940] tabular-nums mt-1">
-            {trends.periodDaysCount}
+            {trends.periodDaysCount}d
+          </p>
+          <p className="text-[11px] text-[#8F354D]/80 tabular-nums mt-0.5">
+            {trends.loggedDaysCount} registros este mes
           </p>
         </div>
         <div className="rounded-2xl bg-[#F3EFF8] border border-[#DDD5EC] px-4 py-3.5">
-          <p className="text-xs text-[#5A4C7C]">Ánimo promedio</p>
+          <p className="text-xs text-[#5A4C7C]">Humor promedio</p>
           <p className="text-2xl font-medium text-[#433563] tabular-nums mt-1">
-            {trends.avgMoodScore !== null ? `${trends.avgMoodScore}/5` : '—'}
+            {formattedMoodBipolar}
+          </p>
+          <p className="text-[11px] text-[#5A4C7C]/80 mt-0.5">
+            Escala −5 a +5
+          </p>
+        </div>
+        <div className="rounded-2xl bg-[#FDF4EA] border border-[#F2D5B3] px-4 py-3.5">
+          <p className="text-xs text-[#9A581B]">Energía promedio</p>
+          <p className="text-lg sm:text-xl font-medium text-[#7A4716] tabular-nums mt-1.5">
+            {formattedEnergySummary}
           </p>
         </div>
         <div className="rounded-2xl bg-[#EFF9F4] border border-[#CDE9DC] px-4 py-3.5">
-          <p className="text-xs text-[#1F5E4B]">Dolor promedio</p>
+          <p className="text-xs text-[#1F5E4B]">Síntomas y dolor</p>
           <p className="text-2xl font-medium text-[#1A5342] tabular-nums mt-1">
             {trends.avgPainLevel !== null ? `${trends.avgPainLevel}/5` : '—'}
+          </p>
+          <p className="text-[11px] text-[#1F5E4B]/80 truncate mt-0.5">
+            {trends.topSymptoms[0]?.name ?? 'Sin síntomas'}
           </p>
         </div>
       </div>
 
-      {/* Comparative Bar Charts */}
+      {/* Comparative Overlaid Line Charts */}
       <ComparativeChart
         series={series}
         trends={trends}
+        cyclePhaseAverages={cyclePhaseAverages}
         rangeDays={rangeDays}
         onChangeRangeDays={setRangeDays}
       />

@@ -8,6 +8,7 @@ import type {
   SymptomName,
 } from '../types/cycle';
 import {
+  ENERGY_OPTIONS,
   FLOW_OPTIONS,
   MOOD_WORDS_CATALOG,
   PHASE_LABELS,
@@ -56,6 +57,7 @@ export function DailyCheckInPanel({
 
   const [flow, setFlow] = useState<FlowIntensity>(existingLog?.flow ?? 'none');
   const [moodWords, setMoodWords] = useState<MoodWord[]>(existingLog?.moodWords ?? []);
+  const [energyLevel, setEnergyLevel] = useState<number>(existingLog?.energyLevel ?? 3);
   const [symptoms, setSymptoms] = useState<SymptomName[]>(existingLog?.symptoms ?? []);
   const [painLevel, setPainLevel] = useState<number>(existingLog?.painLevel ?? 0);
   const [note, setNote] = useState<string>(existingLog?.note ?? '');
@@ -66,6 +68,7 @@ export function DailyCheckInPanel({
     const log = logsMap[selectedDate];
     setFlow(log?.flow ?? 'none');
     setMoodWords(log?.moodWords ?? []);
+    setEnergyLevel(log?.energyLevel ?? 3);
     setSymptoms(log?.symptoms ?? []);
     setPainLevel(log?.painLevel ?? 0);
     setNote(log?.note ?? '');
@@ -114,6 +117,7 @@ export function DailyCheckInPanel({
         flow,
         moodWords,
         moodScore: computeMoodScoreFromWords(moodWords),
+        energyLevel,
         symptoms,
         painLevel,
         note: note.trim().slice(0, 600),
@@ -197,6 +201,39 @@ export function DailyCheckInPanel({
                   }`}
                 >
                   {item.word}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Energy selector (word-based, no emojis) */}
+        <div>
+          <div className="flex items-baseline justify-between gap-2 mb-2">
+            <p className="text-sm font-medium text-[#1F242D]">Nivel de energía</p>
+            <span className="text-xs text-[#9A581B] font-medium">
+              {ENERGY_OPTIONS.find((opt) => opt.level === energyLevel)?.label ?? 'Estable'}
+            </span>
+          </div>
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+            {ENERGY_OPTIONS.map((opt) => {
+              const active = energyLevel === opt.level;
+              return (
+                <button
+                  key={opt.level}
+                  type="button"
+                  onClick={() => {
+                    setEnergyLevel(opt.level);
+                    setSavedNotice(false);
+                  }}
+                  aria-pressed={active}
+                  className={`min-h-[44px] px-2.5 py-2 rounded-xl text-xs font-medium text-center whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#D48A45] ${
+                    active
+                      ? 'bg-[#FDF4EA] text-[#7A4716] border border-[#D48A45]'
+                      : 'bg-[#FCFAF9] text-[#4B5563] border border-[#1F242D]/10 hover:bg-[#FDF6EE]'
+                  }`}
+                >
+                  {opt.label}
                 </button>
               );
             })}

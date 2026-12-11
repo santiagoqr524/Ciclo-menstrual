@@ -56,7 +56,7 @@ service cloud.firestore {
         && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 32))
         && listVal.hasOnly([
           'Serena', 'Energética', 'Concentrada', 'Optimista', 'Equilibrada',
-          'Sensible', 'Melancólica', 'Irritada', 'Ansiosa', 'Cansada',
+          'Sensible', 'Melancólica', 'Triste', 'Irritada', 'Enojada', 'Ansiosa', 'Cansada',
           'Vulnerable', 'Motivada'
         ]);
     }
@@ -78,7 +78,7 @@ service cloud.firestore {
         'symptoms', 'painLevel', 'note', 'createdAt', 'updatedAt'
       ])
       && data.keys().hasOnly([
-        'userId', 'date', 'flow', 'moodWords', 'moodScore',
+        'userId', 'date', 'flow', 'moodWords', 'moodScore', 'energyLevel',
         'symptoms', 'painLevel', 'note', 'createdAt', 'updatedAt'
       ])
       && data.userId is string && data.userId.size() <= 128 && data.userId == userId && data.userId == request.auth.uid
@@ -86,6 +86,7 @@ service cloud.firestore {
       && data.flow is string && data.flow.size() <= 16 && data.flow in ['none', 'spotting', 'light', 'medium', 'heavy']
       && isAllowedMoodList(data.moodWords)
       && data.moodScore is int && data.moodScore >= 1 && data.moodScore <= 5
+      && (!('energyLevel' in data) || (data.energyLevel is int && data.energyLevel >= 1 && data.energyLevel <= 5))
       && isAllowedSymptomList(data.symptoms)
       && data.painLevel is int && data.painLevel >= 0 && data.painLevel <= 5
       && data.note is string && data.note.size() <= 600
@@ -147,7 +148,7 @@ service cloud.firestore {
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'flow', 'moodWords', 'moodScore', 'symptoms', 'painLevel', 'note', 'updatedAt'
+            'flow', 'moodWords', 'moodScore', 'energyLevel', 'symptoms', 'painLevel', 'note', 'updatedAt'
           ])
           && hasValidParentUser(userId);
         allow delete: if isValidId(userId) && isValidId(logId) && isOwner(userId);

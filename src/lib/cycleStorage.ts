@@ -34,7 +34,9 @@ const ALLOWED_MOOD_WORDS = new Set<MoodWord>([
   'Equilibrada',
   'Sensible',
   'Melancólica',
+  'Triste',
   'Irritada',
+  'Enojada',
   'Ansiosa',
   'Cansada',
   'Vulnerable',
@@ -77,6 +79,10 @@ export function sanitizeDailyLog(input: DailyLog): DailyLog {
   const moodWords = input.moodWords.filter((w) => ALLOWED_MOOD_WORDS.has(w)).slice(0, 5);
   const symptoms = input.symptoms.filter((s) => ALLOWED_SYMPTOMS.has(s)).slice(0, 8);
   const painLevel = Math.max(0, Math.min(5, Math.round(input.painLevel)));
+  const energyLevel =
+    typeof input.energyLevel === 'number' && !Number.isNaN(input.energyLevel)
+      ? Math.max(1, Math.min(5, Math.round(input.energyLevel)))
+      : 3;
   const moodScore = computeMoodScoreFromWords(moodWords);
   const note = (input.note ?? '').slice(0, 600);
 
@@ -85,6 +91,7 @@ export function sanitizeDailyLog(input: DailyLog): DailyLog {
     flow: input.flow,
     moodWords,
     moodScore,
+    energyLevel,
     symptoms,
     painLevel,
     note,
@@ -230,6 +237,7 @@ export async function fetchFirestoreLogs(uid: string): Promise<Record<string, Da
         flow: (d.flow as DailyLog['flow']) ?? 'none',
         moodWords: Array.isArray(d.moodWords) ? (d.moodWords as MoodWord[]) : [],
         moodScore: Number(d.moodScore ?? 3),
+        energyLevel: typeof d.energyLevel === 'number' ? d.energyLevel : undefined,
         symptoms: Array.isArray(d.symptoms) ? (d.symptoms as SymptomName[]) : [],
         painLevel: Number(d.painLevel ?? 0),
         note: String(d.note ?? ''),
@@ -259,6 +267,7 @@ export async function saveFirestoreDailyLog(uid: string, log: DailyLog): Promise
         flow: clean.flow,
         moodWords: clean.moodWords,
         moodScore: clean.moodScore,
+        energyLevel: clean.energyLevel,
         symptoms: clean.symptoms,
         painLevel: clean.painLevel,
         note: clean.note,

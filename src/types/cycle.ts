@@ -8,7 +8,9 @@ export type MoodWord =
   | 'Equilibrada'
   | 'Sensible'
   | 'Melancólica'
+  | 'Triste'
   | 'Irritada'
+  | 'Enojada'
   | 'Ansiosa'
   | 'Cansada'
   | 'Vulnerable'
@@ -33,6 +35,7 @@ export interface DailyLog {
   flow: FlowIntensity;
   moodWords: MoodWord[];
   moodScore: number; // 1 to 5
+  energyLevel?: number; // 1 to 5 (1=Agotada, 2=Baja, 3=Estable, 4=Alta, 5=Plena)
   symptoms: SymptomName[];
   painLevel: number; // 0 to 5
   note: string;

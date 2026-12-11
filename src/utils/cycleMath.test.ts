@@ -3,7 +3,10 @@ import assert from 'node:assert/strict';
 import {
   addDaysISO,
   buildComparativeSeries,
+  computeBipolarMoodScore,
   computeMoodScoreFromWords,
+  computeSymptomsBipolarScore,
+  energyLevelToBipolar,
   getUpcomingPredictions,
   predictCycleForDate,
   shouldShowDailyReminder,
@@ -25,6 +28,7 @@ const sampleLogs: Record<string, DailyLog> = {
     flow: 'medium',
     moodWords: ['Cansada', 'Sensible'],
     moodScore: 2,
+    energyLevel: 2,
     symptoms: ['Cólicos', 'Fatiga'],
     painLevel: 4,
     note: 'Primer día del periodo.',
@@ -32,8 +36,9 @@ const sampleLogs: Record<string, DailyLog> = {
   '2026-11-16': {
     date: '2026-11-16',
     flow: 'heavy',
-    moodWords: ['Vulnerable'],
-    moodScore: 2,
+    moodWords: ['Triste', 'Enojada'],
+    moodScore: 1,
+    energyLevel: 1,
     symptoms: ['Cólicos', 'Dolor lumbar'],
     painLevel: 5,
     note: 'Dolor intenso por la mañana.',
@@ -43,6 +48,7 @@ const sampleLogs: Record<string, DailyLog> = {
     flow: 'none',
     moodWords: ['Serena', 'Energética'],
     moodScore: 5,
+    energyLevel: 5,
     symptoms: [],
     painLevel: 0,
     note: 'Muy buena energía en fase folicular.',
@@ -52,16 +58,25 @@ const sampleLogs: Record<string, DailyLog> = {
     flow: 'none',
     moodWords: ['Sensible', 'Irritada'],
     moodScore: 2,
+    energyLevel: 2,
     symptoms: ['Hinchazón', 'Sensibilidad mamaria'],
     painLevel: 3,
     note: 'Síntomas premenstruales.',
   },
 };
 
-test('computeMoodScoreFromWords computes deterministic scores without emojis', () => {
+test('computeMoodScoreFromWords and computeBipolarMoodScore compute deterministic scores without emojis', () => {
   assert.equal(computeMoodScoreFromWords(['Serena', 'Equilibrada']), 5);
   assert.equal(computeMoodScoreFromWords(['Irritada', 'Ansiosa']), 1);
   assert.equal(computeMoodScoreFromWords([]), 3);
+
+  assert.equal(computeBipolarMoodScore(['Optimista']), 5);
+  assert.equal(computeBipolarMoodScore(['Triste', 'Enojada']), -4.5);
+  assert.equal(computeBipolarMoodScore([]), null);
+  assert.equal(energyLevelToBipolar(1), -4);
+  assert.equal(energyLevelToBipolar(5), 5);
+  assert.equal(computeSymptomsBipolarScore(sampleLogs['2026-11-16']), -5);
+  assert.equal(computeSymptomsBipolarScore(sampleLogs['2026-11-23']), 0);
 });
 
 test('predictCycleForDate identifies phases, ovulation, and future predicted period', () => {
@@ -89,15 +104,22 @@ test('getUpcomingPredictions returns accurate consecutive cycle windows', () => 
   assert.equal(windows[1].periodStart, '2027-01-10');
 });
 
-test('buildComparativeSeries aligns 14-day and 28-day period, mood, and pain layers', () => {
+test('buildComparativeSeries aligns 14-day and 28-day humor, ciclo, energía, and síntomas bipolar layers', () => {
   const series28 = buildComparativeSeries(sampleLogs, baseSettings, '2026-12-10', 28);
   assert.equal(series28.length, 28);
   assert.equal(series28[series28.length - 1].date, '2026-12-10');
   const nov16 = series28.find((p) => p.date === '2026-11-16');
   assert.ok(nov16);
-  assert.equal(nov16.periodIntensity, 5);
-  assert.equal(nov16.painLevel, 5);
-  assert.equal(nov16.moodScore, 2);
+  assert.equal(nov16.cycleIntensity, 5);
+  assert.equal(nov16.moodBipolar, -4.5);
+  assert.equal(nov16.energyBipolar, -4);
+  assert.equal(nov16.symptomsBipolar, -5);
+
+  const nov23 = series28.find((p) => p.date === '2026-11-23');
+  assert.ok(nov23);
+  assert.equal(nov23.moodBipolar, 4);
+  assert.equal(nov23.energyBipolar, 5);
+  assert.equal(nov23.symptomsBipolar, 0);
 
   const series14 = buildComparativeSeries(sampleLogs, baseSettings, '2026-12-10', 14);
   assert.equal(series14.length, 14);
@@ -111,6 +133,7 @@ test('summarizeMonthlyTrends aggregates factual monthly statistics', () => {
   assert.equal(summary.periodDaysCount, 2);
   assert.equal(summary.topSymptoms[0].name, 'Cólicos');
   assert.equal(summary.topSymptoms[0].count, 2);
+  assert.equal(summary.avgEnergyLevel, 2.7);
 });
 
 test('shouldShowDailyReminder triggers only after scheduled time when unlogged', () => {

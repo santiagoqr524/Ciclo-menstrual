@@ -9,23 +9,34 @@ import type {
 
 export interface MoodWordMeta {
   word: MoodWord;
-  valenceScore: number; // 1 (muy baja/tensa) to 5 (muy serena/positiva)
+  valenceScore: number; // 1 to 5 (legacy compatibility)
+  bipolarScore: number; // -5 (negativo inferior) to +5 (positivo superior)
   group: 'armonia' | 'energia' | 'introspeccion';
 }
 
 export const MOOD_WORDS_CATALOG: MoodWordMeta[] = [
-  { word: 'Serena', valenceScore: 5, group: 'armonia' },
-  { word: 'Equilibrada', valenceScore: 5, group: 'armonia' },
-  { word: 'Optimista', valenceScore: 5, group: 'energia' },
-  { word: 'Energética', valenceScore: 4, group: 'energia' },
-  { word: 'Motivada', valenceScore: 4, group: 'energia' },
-  { word: 'Concentrada', valenceScore: 4, group: 'armonia' },
-  { word: 'Sensible', valenceScore: 3, group: 'introspeccion' },
-  { word: 'Vulnerable', valenceScore: 2, group: 'introspeccion' },
-  { word: 'Cansada', valenceScore: 2, group: 'introspeccion' },
-  { word: 'Melancólica', valenceScore: 2, group: 'introspeccion' },
-  { word: 'Ansiosa', valenceScore: 1, group: 'introspeccion' },
-  { word: 'Irritada', valenceScore: 1, group: 'introspeccion' },
+  { word: 'Serena', valenceScore: 5, bipolarScore: 4, group: 'armonia' },
+  { word: 'Equilibrada', valenceScore: 5, bipolarScore: 4, group: 'armonia' },
+  { word: 'Optimista', valenceScore: 5, bipolarScore: 5, group: 'energia' },
+  { word: 'Energética', valenceScore: 4, bipolarScore: 4, group: 'energia' },
+  { word: 'Motivada', valenceScore: 4, bipolarScore: 5, group: 'energia' },
+  { word: 'Concentrada', valenceScore: 4, bipolarScore: 3, group: 'armonia' },
+  { word: 'Sensible', valenceScore: 3, bipolarScore: -1, group: 'introspeccion' },
+  { word: 'Vulnerable', valenceScore: 2, bipolarScore: -2, group: 'introspeccion' },
+  { word: 'Cansada', valenceScore: 2, bipolarScore: -3, group: 'introspeccion' },
+  { word: 'Melancólica', valenceScore: 2, bipolarScore: -3, group: 'introspeccion' },
+  { word: 'Triste', valenceScore: 1, bipolarScore: -4, group: 'introspeccion' },
+  { word: 'Ansiosa', valenceScore: 1, bipolarScore: -4, group: 'introspeccion' },
+  { word: 'Irritada', valenceScore: 1, bipolarScore: -4, group: 'introspeccion' },
+  { word: 'Enojada', valenceScore: 1, bipolarScore: -5, group: 'introspeccion' },
+];
+
+export const ENERGY_OPTIONS: { level: number; label: string; bipolarScore: number }[] = [
+  { level: 1, label: 'Agotada', bipolarScore: -4 },
+  { level: 2, label: 'Baja', bipolarScore: -2 },
+  { level: 3, label: 'Estable', bipolarScore: 1 },
+  { level: 4, label: 'Alta', bipolarScore: 3 },
+  { level: 5, label: 'Plena', bipolarScore: 5 },
 ];
 
 export const SYMPTOMS_CATALOG: { name: SymptomName; category: 'dolor' | 'fisico' }[] = [
@@ -95,6 +106,49 @@ export function computeMoodScoreFromWords(words: MoodWord[]): number {
   }, 0);
   const avg = Math.round(total / words.length);
   return Math.max(1, Math.min(5, avg));
+}
+
+export function computeBipolarMoodScore(words: MoodWord[]): number | null {
+  if (words.length === 0) return null;
+  const total = words.reduce((acc, w) => {
+    const found = MOOD_WORDS_CATALOG.find((m) => m.word === w);
+    return acc + (found ? found.bipolarScore : 0);
+  }, 0);
+  const avg = Number((total / words.length).toFixed(1));
+  return Math.max(-5, Math.min(5, avg));
+}
+
+export function inferEnergyLevel(log: DailyLog): number {
+  if (typeof log.energyLevel === 'number' && log.energyLevel >= 1 && log.energyLevel <= 5) {
+    return Math.round(log.energyLevel);
+  }
+  if (log.moodWords.includes('Energética') || log.moodWords.includes('Motivada')) {
+    return 4;
+  }
+  if (log.symptoms.includes('Fatiga') || log.moodWords.includes('Cansada') || log.painLevel >= 4) {
+    return 2;
+  }
+  return 3;
+}
+
+export function energyLevelToBipolar(level: number): number {
+  const found = ENERGY_OPTIONS.find((o) => o.level === Math.round(level));
+  return found ? found.bipolarScore : 1;
+}
+
+export function energyLevelToLabel(level: number): string {
+  const found = ENERGY_OPTIONS.find((o) => o.level === Math.round(level));
+  return found ? found.label : 'Estable';
+}
+
+export function computeSymptomsBipolarScore(log: DailyLog): number {
+  if (log.painLevel > 0) {
+    return -Math.min(5, Math.max(1, log.painLevel));
+  }
+  if (log.symptoms.length > 0) {
+    return -Math.min(3, Math.ceil(log.symptoms.length / 2));
+  }
+  return 0;
 }
 
 export function flowToScore(flow: FlowIntensity): number {
@@ -262,10 +316,16 @@ export interface ComparativeDayPoint {
   cycleDay: number;
   phase: CyclePhase;
   periodIntensity: number; // 0..5
+  cycleIntensity: number; // 0..5 (flujo registrado o estimado)
   moodScore: number; // 0..5 (0 if unlogged)
+  moodBipolar: number | null; // -5..+5 (positivos arriba, negativos abajo)
+  energyLevel: number | null; // 1..5
+  energyBipolar: number | null; // -5..+5 (Agotada/Baja abajo, Estable/Alta/Plena arriba)
   painLevel: number; // 0..5
+  symptomsBipolar: number | null; // -5..0 (aspectos negativos abajo)
   hasLog: boolean;
   isPredictedPeriod: boolean;
+  isOvulationDay: boolean;
   moodWords: MoodWord[];
   symptoms: SymptomName[];
 }
@@ -284,17 +344,25 @@ export function buildComparativeSeries(
     const log = logsMap[dateISO];
     const status = predictCycleForDate(dateISO, settings, logsMap);
     const [, m, d] = dateISO.split('-');
+    const cycleIntensity = log ? flowToScore(log.flow) : status.isPredictedPeriod ? 2 : 0;
+    const energyLvl = log ? inferEnergyLevel(log) : null;
 
     points.push({
       date: dateISO,
       dayLabel: `${d}/${m}`,
       cycleDay: status.cycleDay,
       phase: status.phase,
-      periodIntensity: log ? flowToScore(log.flow) : status.isPredictedPeriod ? 2 : 0,
+      periodIntensity: cycleIntensity,
+      cycleIntensity,
       moodScore: log ? log.moodScore : 0,
+      moodBipolar: log ? computeBipolarMoodScore(log.moodWords) : null,
+      energyLevel: energyLvl,
+      energyBipolar: energyLvl !== null ? energyLevelToBipolar(energyLvl) : null,
       painLevel: log ? log.painLevel : 0,
+      symptomsBipolar: log ? computeSymptomsBipolarScore(log) : null,
       hasLog: Boolean(log),
       isPredictedPeriod: status.isPredictedPeriod,
+      isOvulationDay: status.isOvulationDay,
       moodWords: log ? log.moodWords : [],
       symptoms: log ? log.symptoms : [],
     });
@@ -308,15 +376,21 @@ export interface MonthlyTrendsSummary {
   loggedDaysCount: number;
   periodDaysCount: number;
   avgMoodScore: number | null;
+  avgMoodBipolar: number | null;
+  avgEnergyLevel: number | null;
+  avgEnergyBipolar: number | null;
   avgPainLevel: number | null;
-  topMoodWords: { word: MoodWord; count: number }[];
+  topMoodWords: { word: MoodWord; count: number; bipolarScore: number }[];
   topSymptoms: { name: SymptomName; count: number }[];
   phaseAverages: {
     phase: CyclePhase;
     label: string;
     days: number;
     avgMood: number | null;
+    avgMoodBipolar: number | null;
+    avgEnergyBipolar: number | null;
     avgPain: number | null;
+    avgSymptomsBipolar: number | null;
   }[];
 }
 
@@ -331,21 +405,47 @@ export function summarizeMonthlyTrends(
 
   const moodCounts = new Map<MoodWord, number>();
   const symptomCounts = new Map<SymptomName, number>();
-  const phaseBuckets: Record<CyclePhase, { moods: number[]; pains: number[]; days: number }> = {
-    menstrual: { moods: [], pains: [], days: 0 },
-    follicular: { moods: [], pains: [], days: 0 },
-    ovulation: { moods: [], pains: [], days: 0 },
-    luteal: { moods: [], pains: [], days: 0 },
+  const phaseBuckets: Record<
+    CyclePhase,
+    {
+      moods: number[];
+      moodsBipolar: number[];
+      energiesBipolar: number[];
+      pains: number[];
+      symptomsBipolar: number[];
+      days: number;
+    }
+  > = {
+    menstrual: { moods: [], moodsBipolar: [], energiesBipolar: [], pains: [], symptomsBipolar: [], days: 0 },
+    follicular: { moods: [], moodsBipolar: [], energiesBipolar: [], pains: [], symptomsBipolar: [], days: 0 },
+    ovulation: { moods: [], moodsBipolar: [], energiesBipolar: [], pains: [], symptomsBipolar: [], days: 0 },
+    luteal: { moods: [], moodsBipolar: [], energiesBipolar: [], pains: [], symptomsBipolar: [], days: 0 },
   };
 
   let periodDaysCount = 0;
   let moodSum = 0;
+  let moodBipolarSum = 0;
+  let moodBipolarCount = 0;
+  let energySum = 0;
+  let energyBipolarSum = 0;
   let painSum = 0;
 
   for (const log of monthLogs) {
     if (log.flow !== 'none') periodDaysCount++;
     moodSum += log.moodScore;
     painSum += log.painLevel;
+
+    const mBipolar = computeBipolarMoodScore(log.moodWords);
+    if (mBipolar !== null) {
+      moodBipolarSum += mBipolar;
+      moodBipolarCount += 1;
+    }
+    const eLvl = inferEnergyLevel(log);
+    const eBipolar = energyLevelToBipolar(eLvl);
+    energySum += eLvl;
+    energyBipolarSum += eBipolar;
+
+    const sBipolar = computeSymptomsBipolarScore(log);
 
     for (const w of log.moodWords) {
       moodCounts.set(w, (moodCounts.get(w) ?? 0) + 1);
@@ -358,18 +458,27 @@ export function summarizeMonthlyTrends(
     const bucket = phaseBuckets[cycleStatus.phase];
     bucket.days += 1;
     bucket.moods.push(log.moodScore);
+    if (mBipolar !== null) bucket.moodsBipolar.push(mBipolar);
+    bucket.energiesBipolar.push(eBipolar);
     bucket.pains.push(log.painLevel);
+    bucket.symptomsBipolar.push(sBipolar);
   }
 
   const topMoodWords = Array.from(moodCounts.entries())
-    .map(([word, count]) => ({ word, count }))
+    .map(([word, count]) => {
+      const meta = MOOD_WORDS_CATALOG.find((m) => m.word === word);
+      return { word, count, bipolarScore: meta ? meta.bipolarScore : 0 };
+    })
     .sort((a, b) => b.count - a.count)
-    .slice(0, 5);
+    .slice(0, 6);
 
   const topSymptoms = Array.from(symptomCounts.entries())
     .map(([name, count]) => ({ name, count }))
     .sort((a, b) => b.count - a.count)
     .slice(0, 5);
+
+  const avgOrNull = (arr: number[]) =>
+    arr.length > 0 ? Number((arr.reduce((a, c) => a + c, 0) / arr.length).toFixed(1)) : null;
 
   const phases: CyclePhase[] = ['menstrual', 'follicular', 'ovulation', 'luteal'];
   const phaseAverages = phases.map((phase) => {
@@ -378,8 +487,11 @@ export function summarizeMonthlyTrends(
       phase,
       label: PHASE_LABELS[phase],
       days: b.days,
-      avgMood: b.moods.length > 0 ? Number((b.moods.reduce((a, c) => a + c, 0) / b.moods.length).toFixed(1)) : null,
-      avgPain: b.pains.length > 0 ? Number((b.pains.reduce((a, c) => a + c, 0) / b.pains.length).toFixed(1)) : null,
+      avgMood: avgOrNull(b.moods),
+      avgMoodBipolar: avgOrNull(b.moodsBipolar),
+      avgEnergyBipolar: avgOrNull(b.energiesBipolar),
+      avgPain: avgOrNull(b.pains),
+      avgSymptomsBipolar: avgOrNull(b.symptomsBipolar),
     };
   });
 
@@ -388,11 +500,73 @@ export function summarizeMonthlyTrends(
     loggedDaysCount: monthLogs.length,
     periodDaysCount,
     avgMoodScore: monthLogs.length > 0 ? Number((moodSum / monthLogs.length).toFixed(1)) : null,
+    avgMoodBipolar: moodBipolarCount > 0 ? Number((moodBipolarSum / moodBipolarCount).toFixed(1)) : null,
+    avgEnergyLevel: monthLogs.length > 0 ? Number((energySum / monthLogs.length).toFixed(1)) : null,
+    avgEnergyBipolar: monthLogs.length > 0 ? Number((energyBipolarSum / monthLogs.length).toFixed(1)) : null,
     avgPainLevel: monthLogs.length > 0 ? Number((painSum / monthLogs.length).toFixed(1)) : null,
     topMoodWords,
     topSymptoms,
     phaseAverages,
   };
+}
+
+export function summarizeCyclePhaseTrends(
+  logsMap: Record<string, DailyLog>,
+  settings: CycleSettings,
+  endDateISO: string,
+  windowDays: number = 30
+): MonthlyTrendsSummary['phaseAverages'] {
+  const startISO = addDaysISO(endDateISO, -(windowDays - 1));
+  const recentLogs = Object.values(logsMap)
+    .filter((l) => l.date >= startISO && l.date <= endDateISO)
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const phaseBuckets: Record<
+    CyclePhase,
+    {
+      moods: number[];
+      moodsBipolar: number[];
+      energiesBipolar: number[];
+      pains: number[];
+      symptomsBipolar: number[];
+      days: number;
+    }
+  > = {
+    menstrual: { moods: [], moodsBipolar: [], energiesBipolar: [], pains: [], symptomsBipolar: [], days: 0 },
+    follicular: { moods: [], moodsBipolar: [], energiesBipolar: [], pains: [], symptomsBipolar: [], days: 0 },
+    ovulation: { moods: [], moodsBipolar: [], energiesBipolar: [], pains: [], symptomsBipolar: [], days: 0 },
+    luteal: { moods: [], moodsBipolar: [], energiesBipolar: [], pains: [], symptomsBipolar: [], days: 0 },
+  };
+
+  for (const log of recentLogs) {
+    const cycleStatus = predictCycleForDate(log.date, settings, logsMap);
+    const bucket = phaseBuckets[cycleStatus.phase];
+    bucket.days += 1;
+    bucket.moods.push(log.moodScore);
+    const mBipolar = computeBipolarMoodScore(log.moodWords);
+    if (mBipolar !== null) bucket.moodsBipolar.push(mBipolar);
+    bucket.energiesBipolar.push(energyLevelToBipolar(inferEnergyLevel(log)));
+    bucket.pains.push(log.painLevel);
+    bucket.symptomsBipolar.push(computeSymptomsBipolarScore(log));
+  }
+
+  const avgOrNull = (arr: number[]) =>
+    arr.length > 0 ? Number((arr.reduce((a, c) => a + c, 0) / arr.length).toFixed(1)) : null;
+
+  const phases: CyclePhase[] = ['menstrual', 'follicular', 'ovulation', 'luteal'];
+  return phases.map((phase) => {
+    const b = phaseBuckets[phase];
+    return {
+      phase,
+      label: PHASE_LABELS[phase],
+      days: b.days,
+      avgMood: avgOrNull(b.moods),
+      avgMoodBipolar: avgOrNull(b.moodsBipolar),
+      avgEnergyBipolar: avgOrNull(b.energiesBipolar),
+      avgPain: avgOrNull(b.pains),
+      avgSymptomsBipolar: avgOrNull(b.symptomsBipolar),
+    };
+  });
 }
 
 export function shouldShowDailyReminder(

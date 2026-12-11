@@ -1,22 +1,91 @@
 import { useMemo, useState } from 'react';
 import type { ComparativeDayPoint, MonthlyTrendsSummary } from '../utils/cycleMath';
-import { PHASE_LABELS } from '../utils/cycleMath';
+import {
+  MOOD_WORDS_CATALOG,
+  PHASE_LABELS,
+  energyLevelToLabel,
+} from '../utils/cycleMath';
 
 interface ComparativeChartProps {
   series: ComparativeDayPoint[];
   trends: MonthlyTrendsSummary;
+  cyclePhaseAverages?: MonthlyTrendsSummary['phaseAverages'];
   rangeDays: 14 | 28;
   onChangeRangeDays: (days: 14 | 28) => void;
 }
 
-type LayerKey = 'all' | 'period' | 'mood' | 'pain';
+type LayerKey = 'all' | 'mood' | 'cycle' | 'energy' | 'symptoms';
+
+interface LineSegment {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  dashed: boolean;
+}
+
+const COLORS = {
+  mood: '#8878AC', // Lavanda
+  cycle: '#D66883', // Rosa
+  energy: '#D48A45', // Ámbar cálido
+  symptoms: '#3B9679', // Verde menta
+} as const;
+
+/**
+ * Maps a bipolar value in [-5, +5] to percentage from top [0, 100].
+ * +5 -> 4% (top padding), 0 -> 50% (center axis), -5 -> 96% (bottom padding).
+ */
+function bipolarToTopPct(value: number): number {
+  const clamped = Math.max(-5, Math.min(5, value));
+  return 50 - (clamped / 5) * 44;
+}
+
+function bipolarToSvgY(value: number, height: number = 300): number {
+  return (bipolarToTopPct(value) / 100) * height;
+}
+
+function formatSigned(value: number | null): string {
+  if (value === null) return '—';
+  if (value > 0) return `+${value}`;
+  return `${value}`;
+}
+
+function buildSegments(
+  values: (number | null)[],
+  svgWidth: number = 1000,
+  svgHeight: number = 300
+): LineSegment[] {
+  const segments: LineSegment[] = [];
+  const n = values.length;
+  if (n === 0) return segments;
+
+  let prevIdx: number | null = null;
+  for (let i = 0; i < n; i++) {
+    const val = values[i];
+    if (val === null) continue;
+    if (prevIdx !== null) {
+      const prevVal = values[prevIdx] as number;
+      segments.push({
+        x1: ((prevIdx + 0.5) / n) * svgWidth,
+        y1: bipolarToSvgY(prevVal, svgHeight),
+        x2: ((i + 0.5) / n) * svgWidth,
+        y2: bipolarToSvgY(val, svgHeight),
+        dashed: i - prevIdx > 1,
+      });
+    }
+    prevIdx = i;
+  }
+  return segments;
+}
 
 export function ComparativeChart({
   series,
   trends,
+  cyclePhaseAverages,
   rangeDays,
   onChangeRangeDays,
 }: ComparativeChartProps) {
+  const phaseData = cyclePhaseAverages ?? trends.phaseAverages;
   const [activeLayer, setActiveLayer] = useState<LayerKey>('all');
   const defaultSelectedIndex = useMemo(() => {
     for (let i = series.length - 1; i >= 0; i--) {
@@ -29,27 +98,88 @@ export function ComparativeChart({
   const clampedIndex = Math.min(selectedIndex, Math.max(0, series.length - 1));
   const selectedPoint = series[clampedIndex] ?? series[series.length - 1];
 
-  const showPeriod = activeLayer === 'all' || activeLayer === 'period';
-  const showPain = activeLayer === 'all' || activeLayer === 'pain';
   const showMood = activeLayer === 'all' || activeLayer === 'mood';
+  const showCycle = activeLayer === 'all' || activeLayer === 'cycle';
+  const showEnergy = activeLayer === 'all' || activeLayer === 'energy';
+  const showSymptoms = activeLayer === 'all' || activeLayer === 'symptoms';
+
+  const moodSegments = useMemo(
+    () => buildSegments(series.map((p) => p.moodBipolar)),
+    [series]
+  );
+  const cycleSegments = useMemo(
+    () => buildSegments(series.map((p) => p.cycleIntensity)),
+    [series]
+  );
+  const energySegments = useMemo(
+    () => buildSegments(series.map((p) => p.energyBipolar)),
+    [series]
+  );
+  const symptomsSegments = useMemo(
+    () => buildSegments(series.map((p) => p.symptomsBipolar)),
+    [series]
+  );
+
+  const phaseSegmentsMood = useMemo(
+    () => buildSegments(phaseData.map((p) => p.avgMoodBipolar)),
+    [phaseData]
+  );
+  const phaseSegmentsEnergy = useMemo(
+    () => buildSegments(phaseData.map((p) => p.avgEnergyBipolar)),
+    [phaseData]
+  );
+  const phaseSegmentsSymptoms = useMemo(
+    () => buildSegments(phaseData.map((p) => p.avgSymptomsBipolar)),
+    [phaseData]
+  );
+
+  const positiveWords = useMemo(
+    () => trends.topMoodWords.filter((item) => item.bipolarScore > 0),
+    [trends.topMoodWords]
+  );
+  const negativeWords = useMemo(() => {
+    return Object.values(trends.topMoodWords)
+      .filter((item) => item.bipolarScore < 0)
+      .concat(
+        MOOD_WORDS_CATALOG.filter((m) => m.bipolarScore < 0)
+          .map((m) => ({
+            word: m.word,
+            count: 0,
+            bipolarScore: m.bipolarScore,
+          }))
+          .filter(
+            (fallback) =>
+              !trends.topMoodWords.some((existing) => existing.word === fallback.word)
+          )
+      )
+      .filter((item) => item.count > 0);
+  }, [trends.topMoodWords]);
+
+  const yTicks = [5, 2.5, 0, -2.5, -5];
 
   return (
     <div className="space-y-6">
-      {/* Main Overlaid Bar Chart */}
+      {/* Main Overlaid Bipolar Line Chart */}
       <section
-        aria-label="Gráfica comparativa superpuesta de periodo, ánimo y dolores"
+        aria-label="Gráfica de líneas superpuestas de humor, ciclo, energía y síntomas"
         className="rounded-3xl bg-white border border-[#1F242D]/8 p-4 sm:p-6 shadow-[0_1px_3px_rgba(31,36,45,0.04)]"
       >
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-5">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 mb-4">
           <div>
-            <p className="text-xs font-medium text-[#1F5E4B]">Tendencias diarias superpuestas</p>
+            <p className="text-xs font-medium text-[#1F5E4B]">
+              Gráfica de líneas superpuestas
+            </p>
             <h2 className="text-xl sm:text-2xl font-medium text-[#1F242D] mt-0.5">
-              Periodo, ánimo y síntomas en un mismo plano
+              Humor, ciclo, energía y síntomas en un mismo plano
             </h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-[#F4F1F3]" role="group" aria-label="Rango de días">
+            <div
+              className="flex items-center gap-1 p-1 rounded-xl bg-[#F4F1F3]"
+              role="group"
+              aria-label="Rango de días"
+            >
               {([14, 28] as const).map((days) => {
                 const active = rangeDays === days;
                 return (
@@ -70,12 +200,17 @@ export function ComparativeChart({
               })}
             </div>
 
-            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F4F1F3]" role="group" aria-label="Filtrar capas de la gráfica">
+            <div
+              className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-[#F4F1F3]"
+              role="group"
+              aria-label="Filtrar variables de la gráfica"
+            >
               {[
                 { id: 'all', label: 'Todas' },
-                { id: 'period', label: 'Periodo' },
-                { id: 'mood', label: 'Ánimo' },
-                { id: 'pain', label: 'Dolor' },
+                { id: 'mood', label: 'Humor' },
+                { id: 'cycle', label: 'Ciclo' },
+                { id: 'energy', label: 'Energía' },
+                { id: 'symptoms', label: 'Síntomas' },
               ].map((tab) => {
                 const active = activeLayer === tab.id;
                 return (
@@ -98,98 +233,262 @@ export function ComparativeChart({
           </div>
         </div>
 
-        {/* Color Legend */}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-[#57606F] mb-4">
-          <span className="inline-flex items-center gap-2">
-            <span className="w-3.5 h-3.5 rounded bg-[#F3B3C3] border border-[#D66883]" aria-hidden="true" />
-            Periodo / flujo (rosa)
-          </span>
-          <span className="inline-flex items-center gap-2">
-            <span className="w-3.5 h-3.5 rounded bg-[#52B592]/85" aria-hidden="true" />
-            Dolor y síntomas (verde menta)
-          </span>
-          <span className="inline-flex items-center gap-2">
-            <span className="w-3.5 h-3.5 rounded bg-[#8878AC]" aria-hidden="true" />
-            Bienestar emocional (lavanda)
+        {/* 4-Variable Color Legend + Polarity cue */}
+        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-[#57606F] mb-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <span className="inline-flex items-center gap-2">
+              <span
+                className="w-4 h-0.5 rounded-full inline-block"
+                style={{ backgroundColor: COLORS.mood }}
+                aria-hidden="true"
+              />
+              Humor (lavanda)
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span
+                className="w-4 h-0.5 rounded-full inline-block"
+                style={{ backgroundColor: COLORS.cycle }}
+                aria-hidden="true"
+              />
+              Ciclo (rosa)
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span
+                className="w-4 h-0.5 rounded-full inline-block"
+                style={{ backgroundColor: COLORS.energy }}
+                aria-hidden="true"
+              />
+              Energía (ámbar)
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span
+                className="w-4 h-0.5 rounded-full inline-block"
+                style={{ backgroundColor: COLORS.symptoms }}
+                aria-hidden="true"
+              />
+              Síntomas y signos (verde menta)
+            </span>
+          </div>
+          <span className="text-[11px] text-[#57606F]">
+            Arriba (+): positivos y energía alta · Abajo (−): dolor, tristeza, enojo y síntomas
           </span>
         </div>
 
-        {/* Interactive Overlaid Bar Chart Canvas */}
-        <div className="overflow-x-auto pb-2">
-          <div className={`${rangeDays === 14 ? 'min-w-0 w-full' : 'min-w-[600px]'} pt-3 pb-7 pl-7 pr-2`}>
-            <div className="relative h-48 border-b border-[#1F242D]/12">
-              {/* Y-axis scale lines 1..5 */}
-              {[1, 2, 3, 4, 5].map((level) => {
-                const bottomPct = (level / 5) * 100;
-                return (
-                  <div
-                    key={level}
-                    style={{ bottom: `${bottomPct}%` }}
-                    className="absolute -left-7 right-0 flex items-center translate-y-1/2 pointer-events-none"
-                  >
-                    <span className="w-5 text-[11px] font-mono tabular-nums text-[#8A92A0] text-right pr-1.5 leading-none">
-                      {level}
-                    </span>
-                    <div className="flex-1 border-t border-dashed border-[#1F242D]/8" />
-                  </div>
-                );
-              })}
+        {/* Overlaid Bipolar Line Chart Canvas */}
+        <div className="overflow-x-auto pb-1">
+          <div
+            className={`${
+              rangeDays === 14 ? 'min-w-0 w-full' : 'min-w-[600px]'
+            } flex items-stretch gap-2 pt-2 pb-7`}
+          >
+            {/* Y-axis scale (+5 to -5) */}
+            <div className="relative w-9 shrink-0 h-64 select-none" aria-hidden="true">
+              {yTicks.map((tick) => (
+                <span
+                  key={tick}
+                  style={{ top: `${bipolarToTopPct(tick)}%` }}
+                  className={`absolute right-1 -translate-y-1/2 text-[11px] font-mono tabular-nums leading-none ${
+                    tick === 0
+                      ? 'text-[#1F242D] font-semibold'
+                      : tick > 0
+                        ? 'text-[#1F5E4B]'
+                        : 'text-[#8F354D]'
+                  }`}
+                >
+                  {tick > 0 ? `+${tick}` : tick}
+                </span>
+              ))}
+            </div>
 
-              {/* Day Columns with Superimposed Bars */}
-              <div className="relative h-full flex items-end gap-1 z-10">
+            {/* Plot Area */}
+            <div className="relative flex-1 h-64 rounded-2xl border border-[#1F242D]/10 bg-[#FCFAF9] overflow-visible">
+              {/* Top / Bottom Polarity Region Hints */}
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 top-0 h-1/2 bg-[#EFF9F4]/35 rounded-t-2xl pointer-events-none"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 bottom-0 h-1/2 bg-[#FDF2F4]/40 rounded-b-2xl pointer-events-none"
+              />
+
+              {/* SVG Gridlines + 4 Overlaid Lines */}
+              <svg
+                viewBox="0 0 1000 300"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full pointer-events-none z-10"
+                aria-hidden="true"
+              >
+                {yTicks.map((tick) => {
+                  const y = bipolarToSvgY(tick, 300);
+                  const isZero = tick === 0;
+                  return (
+                    <line
+                      key={tick}
+                      x1={0}
+                      y1={y}
+                      x2={1000}
+                      y2={y}
+                      stroke="#1F242D"
+                      strokeOpacity={isZero ? 0.32 : 0.08}
+                      strokeWidth={isZero ? 1.5 : 1}
+                      strokeDasharray={isZero ? undefined : '4 4'}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  );
+                })}
+
+                {/* Cycle Line (Rosa) */}
+                {showCycle &&
+                  cycleSegments.map((seg, i) => (
+                    <line
+                      key={`cycle-${i}`}
+                      x1={seg.x1}
+                      y1={seg.y1}
+                      x2={seg.x2}
+                      y2={seg.y2}
+                      stroke={COLORS.cycle}
+                      strokeWidth={2.25}
+                      strokeLinecap="round"
+                      strokeDasharray={seg.dashed ? '4 4' : undefined}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+
+                {/* Energy Line (Ámbar) */}
+                {showEnergy &&
+                  energySegments.map((seg, i) => (
+                    <line
+                      key={`energy-${i}`}
+                      x1={seg.x1}
+                      y1={seg.y1}
+                      x2={seg.x2}
+                      y2={seg.y2}
+                      stroke={COLORS.energy}
+                      strokeWidth={2.25}
+                      strokeLinecap="round"
+                      strokeDasharray={seg.dashed ? '4 4' : undefined}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+
+                {/* Symptoms & Signs Line (Verde menta) */}
+                {showSymptoms &&
+                  symptomsSegments.map((seg, i) => (
+                    <line
+                      key={`sym-${i}`}
+                      x1={seg.x1}
+                      y1={seg.y1}
+                      x2={seg.x2}
+                      y2={seg.y2}
+                      stroke={COLORS.symptoms}
+                      strokeWidth={2.25}
+                      strokeLinecap="round"
+                      strokeDasharray={seg.dashed ? '4 4' : undefined}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+
+                {/* Mood Line (Lavanda) */}
+                {showMood &&
+                  moodSegments.map((seg, i) => (
+                    <line
+                      key={`mood-${i}`}
+                      x1={seg.x1}
+                      y1={seg.y1}
+                      x2={seg.x2}
+                      y2={seg.y2}
+                      stroke={COLORS.mood}
+                      strokeWidth={2.6}
+                      strokeLinecap="round"
+                      strokeDasharray={seg.dashed ? '4 4' : undefined}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  ))}
+              </svg>
+
+              {/* Interactive Day Hit Columns + Crisp CSS Nodes */}
+              <div className="relative z-20 h-full flex">
                 {series.map((point, idx) => {
-                  const isSelected = idx === selectedIndex;
-                  const periodPct = (point.periodIntensity / 5) * 100;
-                  const painPct = (point.painLevel / 5) * 100;
-                  const moodPct = (point.moodScore / 5) * 100;
+                  const isSelected = idx === clampedIndex;
+                  const showTick =
+                    isSelected ||
+                    (rangeDays === 14
+                      ? idx % 2 === 0 && Math.abs(idx - clampedIndex) > 1
+                      : idx % 4 === 0 && Math.abs(idx - clampedIndex) > 1);
 
                   return (
                     <button
                       key={point.date}
                       type="button"
                       onClick={() => setSelectedIndex(idx)}
-                      aria-label={`${point.date}: flujo ${point.periodIntensity}/5, dolor ${point.painLevel}/5, ánimo ${point.moodScore}/5`}
+                      aria-label={`${point.date}: humor ${formatSigned(point.moodBipolar)}, ciclo ${point.cycleIntensity}/5, energía ${formatSigned(point.energyBipolar)}, síntomas ${formatSigned(point.symptomsBipolar)}`}
                       aria-pressed={isSelected}
-                      className={`group relative flex-1 h-full flex flex-col justify-end items-center rounded-lg transition-colors focus-visible:outline-2 focus-visible:outline-[#1F242D] ${
-                        isSelected ? 'bg-[#1F242D]/[0.04]' : 'hover:bg-[#1F242D]/[0.025]'
+                      className={`group relative flex-1 h-full transition-colors focus-visible:outline-2 focus-visible:outline-[#1F242D] ${
+                        isSelected ? 'bg-[#1F242D]/[0.05]' : 'hover:bg-[#1F242D]/[0.025]'
                       }`}
                     >
-                      <div className="relative w-full h-full flex items-end justify-center">
-                        {/* Layer 1: Period / Flow (wide pastel rose) */}
-                        {showPeriod && point.periodIntensity > 0 && (
-                          <div
-                            style={{ height: `${Math.max(8, periodPct)}%` }}
-                            className={`absolute bottom-0 w-[82%] rounded-t-md transition-all ${
-                              point.isPredictedPeriod
-                                ? 'bg-[#FDF2F4] border border-dashed border-[#D66883]'
-                                : 'bg-[#F3B3C3]/85 border-t border-x border-[#D66883]/60'
-                            }`}
-                          />
-                        )}
+                      {/* Ovulation marker along 0 line */}
+                      {point.isOvulationDay && (
+                        <span
+                          style={{ top: '50%' }}
+                          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 text-[9px] font-semibold text-[#6F4AA8] bg-white/90 px-1 rounded pointer-events-none"
+                          title="Ovulación estimada"
+                        >
+                          OV
+                        </span>
+                      )}
 
-                        {/* Layer 2: Pain / Symptoms (medium width mint green overlaid) */}
-                        {showPain && point.painLevel > 0 && (
-                          <div
-                            style={{ height: `${Math.max(8, painPct)}%` }}
-                            className="absolute bottom-0 w-[56%] rounded-t-md bg-[#52B592]/80 border-t-2 border-[#2D8265] transition-all"
-                          />
-                        )}
+                      {/* Cycle Node */}
+                      {showCycle && point.cycleIntensity > 0 && (
+                        <span
+                          style={{ top: `${bipolarToTopPct(point.cycleIntensity)}%` }}
+                          className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full border-2 transition-transform ${
+                            isSelected ? 'scale-125' : ''
+                          } ${
+                            point.isPredictedPeriod
+                              ? 'bg-white border-dashed'
+                              : 'bg-[#D66883] border-white'
+                          }`}
+                        />
+                      )}
 
-                        {/* Layer 3: Mood Score (slender foreground lavender bar) */}
-                        {showMood && point.moodScore > 0 && (
-                          <div
-                            style={{ height: `${Math.max(8, moodPct)}%` }}
-                            className="absolute bottom-0 w-[28%] rounded-t-sm bg-[#8878AC] transition-all"
-                          />
-                        )}
-                      </div>
+                      {/* Energy Node */}
+                      {showEnergy && point.energyBipolar !== null && (
+                        <span
+                          style={{ top: `${bipolarToTopPct(point.energyBipolar)}%` }}
+                          className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[#D48A45] border-2 border-white transition-transform ${
+                            isSelected ? 'scale-125' : ''
+                          }`}
+                        />
+                      )}
+
+                      {/* Symptoms Node */}
+                      {showSymptoms && point.symptomsBipolar !== null && (
+                        <span
+                          style={{ top: `${bipolarToTopPct(point.symptomsBipolar)}%` }}
+                          className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[#3B9679] border-2 border-white transition-transform ${
+                            isSelected ? 'scale-125' : ''
+                          }`}
+                        />
+                      )}
+
+                      {/* Mood Node */}
+                      {showMood && point.moodBipolar !== null && (
+                        <span
+                          style={{ top: `${bipolarToTopPct(point.moodBipolar)}%` }}
+                          className={`absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[#8878AC] border-2 border-white shadow-xs transition-transform ${
+                            isSelected ? 'scale-125' : ''
+                          }`}
+                        />
+                      )}
 
                       {/* X-axis tick label */}
                       <span
-                        className={`absolute -bottom-6 text-[10px] font-mono tabular-nums whitespace-nowrap ${
+                        className={`absolute -bottom-6 left-1/2 -translate-x-1/2 text-[10px] font-mono tabular-nums whitespace-nowrap pointer-events-none ${
                           isSelected
                             ? 'text-[#1F242D] font-semibold'
-                            : idx % 3 === 0 && Math.abs(idx - clampedIndex) > 1
+                            : showTick
                               ? 'text-[#6B7280]'
                               : 'text-transparent group-hover:text-[#6B7280]'
                         }`}
@@ -206,7 +505,7 @@ export function ComparativeChart({
 
         {/* Selected Day Inspection Strip */}
         {selectedPoint && (
-          <div className="mt-5 rounded-2xl bg-[#FCFAF9] border border-[#1F242D]/8 p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="mt-5 rounded-2xl bg-[#FCFAF9] border border-[#1F242D]/8 p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
             <div>
               <div className="flex flex-wrap items-center gap-2 text-xs text-[#57606F]">
                 <span className="font-mono font-medium text-[#1F242D] tabular-nums">
@@ -219,30 +518,41 @@ export function ComparativeChart({
               </div>
               <p className="text-sm text-[#1F242D] mt-1">
                 {selectedPoint.moodWords.length > 0
-                  ? `Ánimo: ${selectedPoint.moodWords.join(', ')}`
-                  : 'Sin palabras de ánimo registradas este día'}
+                  ? `Humor: ${selectedPoint.moodWords.join(', ')}`
+                  : 'Sin palabras de humor registradas este día'}
                 {selectedPoint.symptoms.length > 0
                   ? ` · Síntomas: ${selectedPoint.symptoms.join(', ')}`
                   : ''}
               </p>
             </div>
-            <div className="flex items-center gap-4 text-xs tabular-nums shrink-0">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs tabular-nums shrink-0">
               <div>
-                <span className="text-[#8F354D] block">Periodo</span>
+                <span className="text-[#5A4C7C] block">Humor</span>
                 <span className="font-mono font-medium text-[#1F242D]">
-                  {selectedPoint.periodIntensity}/5
+                  {formatSigned(selectedPoint.moodBipolar)}
                 </span>
               </div>
               <div>
-                <span className="text-[#1F5E4B] block">Dolor</span>
+                <span className="text-[#8F354D] block">Ciclo</span>
                 <span className="font-mono font-medium text-[#1F242D]">
-                  {selectedPoint.painLevel}/5
+                  {selectedPoint.cycleIntensity}/5
+                  {selectedPoint.isPredictedPeriod ? ' (est.)' : ''}
                 </span>
               </div>
               <div>
-                <span className="text-[#5A4C7C] block">Ánimo</span>
+                <span className="text-[#9A581B] block">Energía</span>
                 <span className="font-mono font-medium text-[#1F242D]">
-                  {selectedPoint.moodScore > 0 ? `${selectedPoint.moodScore}/5` : '—'}
+                  {selectedPoint.energyLevel !== null
+                    ? `${energyLevelToLabel(selectedPoint.energyLevel)} (${formatSigned(selectedPoint.energyBipolar)})`
+                    : '—'}
+                </span>
+              </div>
+              <div>
+                <span className="text-[#1F5E4B] block">Síntomas</span>
+                <span className="font-mono font-medium text-[#1F242D]">
+                  {selectedPoint.symptomsBipolar !== null
+                    ? `${formatSigned(selectedPoint.symptomsBipolar)} (dolor ${selectedPoint.painLevel}/5)`
+                    : '—'}
                 </span>
               </div>
             </div>
@@ -250,116 +560,267 @@ export function ComparativeChart({
         )}
       </section>
 
-      {/* Secondary Comparative Charts: By Cycle Phase + Top Mood Words & Symptoms */}
+      {/* Secondary Views: Phase Overlaid Line Chart + Qualitative Polarity Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        {/* Phase Line Chart */}
         <section
-          aria-label="Comparativa por fase del ciclo"
+          aria-label="Evolución en línea por fase del ciclo"
           className="rounded-3xl bg-white border border-[#1F242D]/8 p-5 sm:p-6 shadow-[0_1px_3px_rgba(31,36,45,0.04)]"
         >
           <p className="text-xs font-medium text-[#8F354D]">Comparación hormonal</p>
-          <h3 className="text-lg font-medium text-[#1F242D] mt-0.5 mb-4">
-            Promedio de ánimo y dolor por fase
+          <h3 className="text-lg font-medium text-[#1F242D] mt-0.5 mb-3">
+            Línea promedio por fase del ciclo
           </h3>
 
-          <div className="space-y-4">
-            {trends.phaseAverages.map((phase) => {
-              const moodWidth = phase.avgMood !== null ? (phase.avgMood / 5) * 100 : 0;
-              const painWidth = phase.avgPain !== null ? (phase.avgPain / 5) * 100 : 0;
-              return (
-                <div key={phase.phase} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-[#1F242D]">{phase.label}</span>
-                    <span className="text-[#57606F] tabular-nums">
-                      {phase.days === 1 ? '1 día registrado' : `${phase.days} días registrados`}
-                    </span>
-                  </div>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-[#57606F] mb-3">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-0.5 inline-block" style={{ backgroundColor: COLORS.mood }} />
+              Humor
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-0.5 inline-block" style={{ backgroundColor: COLORS.energy }} />
+              Energía
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="w-3 h-0.5 inline-block" style={{ backgroundColor: COLORS.symptoms }} />
+              Síntomas y signos
+            </span>
+          </div>
 
-                  {/* Superimposed / paired horizontal bars */}
-                  <div className="relative h-6 rounded-lg bg-[#F5F3F4] overflow-hidden flex flex-col justify-center gap-0.5 p-1">
-                    <div
-                      style={{ width: `${moodWidth}%` }}
-                      className="h-2 rounded bg-[#8878AC] transition-all"
-                      title={`Ánimo promedio: ${phase.avgMood ?? 'sin datos'}`}
+          <div className="flex items-stretch gap-2 pb-6">
+            <div className="relative w-8 shrink-0 h-44 select-none" aria-hidden="true">
+              {[5, 0, -5].map((tick) => (
+                <span
+                  key={tick}
+                  style={{ top: `${bipolarToTopPct(tick)}%` }}
+                  className={`absolute right-1 -translate-y-1/2 text-[10px] font-mono tabular-nums ${
+                    tick === 0
+                      ? 'text-[#1F242D] font-semibold'
+                      : tick > 0
+                        ? 'text-[#1F5E4B]'
+                        : 'text-[#8F354D]'
+                  }`}
+                >
+                  {tick > 0 ? `+${tick}` : tick}
+                </span>
+              ))}
+            </div>
+
+            <div className="relative flex-1 h-44 rounded-2xl border border-[#1F242D]/10 bg-[#FCFAF9]">
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 top-0 h-1/2 bg-[#EFF9F4]/35 rounded-t-2xl pointer-events-none"
+              />
+              <div
+                aria-hidden="true"
+                className="absolute inset-x-0 bottom-0 h-1/2 bg-[#FDF2F4]/40 rounded-b-2xl pointer-events-none"
+              />
+
+              <svg
+                viewBox="0 0 1000 300"
+                preserveAspectRatio="none"
+                className="absolute inset-0 w-full h-full pointer-events-none"
+                aria-hidden="true"
+              >
+                {[5, 0, -5].map((tick) => {
+                  const y = bipolarToSvgY(tick, 300);
+                  return (
+                    <line
+                      key={tick}
+                      x1={0}
+                      y1={y}
+                      x2={1000}
+                      y2={y}
+                      stroke="#1F242D"
+                      strokeOpacity={tick === 0 ? 0.3 : 0.08}
+                      strokeWidth={tick === 0 ? 1.5 : 1}
+                      strokeDasharray={tick === 0 ? undefined : '4 4'}
+                      vectorEffect="non-scaling-stroke"
                     />
-                    <div
-                      style={{ width: `${painWidth}%` }}
-                      className="h-2 rounded bg-[#52B592] transition-all"
-                      title={`Dolor promedio: ${phase.avgPain ?? 'sin datos'}`}
-                    />
-                  </div>
-                  <div className="flex items-center gap-4 text-[11px] text-[#57606F] tabular-nums">
-                    <span>Ánimo: {phase.avgMood !== null ? `${phase.avgMood}/5` : 'Sin datos'}</span>
-                    <span>Dolor: {phase.avgPain !== null ? `${phase.avgPain}/5` : 'Sin datos'}</span>
-                  </div>
+                  );
+                })}
+                {phaseSegmentsEnergy.map((seg, i) => (
+                  <line
+                    key={`p-e-${i}`}
+                    x1={seg.x1}
+                    y1={seg.y1}
+                    x2={seg.x2}
+                    y2={seg.y2}
+                    stroke={COLORS.energy}
+                    strokeWidth={2.25}
+                    strokeLinecap="round"
+                    strokeDasharray={seg.dashed ? '4 4' : undefined}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                {phaseSegmentsSymptoms.map((seg, i) => (
+                  <line
+                    key={`p-s-${i}`}
+                    x1={seg.x1}
+                    y1={seg.y1}
+                    x2={seg.x2}
+                    y2={seg.y2}
+                    stroke={COLORS.symptoms}
+                    strokeWidth={2.25}
+                    strokeLinecap="round"
+                    strokeDasharray={seg.dashed ? '4 4' : undefined}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+                {phaseSegmentsMood.map((seg, i) => (
+                  <line
+                    key={`p-m-${i}`}
+                    x1={seg.x1}
+                    y1={seg.y1}
+                    x2={seg.x2}
+                    y2={seg.y2}
+                    stroke={COLORS.mood}
+                    strokeWidth={2.5}
+                    strokeLinecap="round"
+                    strokeDasharray={seg.dashed ? '4 4' : undefined}
+                    vectorEffect="non-scaling-stroke"
+                  />
+                ))}
+              </svg>
+
+              <div className="relative z-10 h-full grid grid-cols-4">
+                {phaseData.map((phase) => {
+                  const shortLabel =
+                    phase.phase === 'menstrual'
+                      ? 'Menstrual'
+                      : phase.phase === 'follicular'
+                        ? 'Folicular'
+                        : phase.phase === 'ovulation'
+                          ? 'Ovulación'
+                          : 'Lútea';
+                  return (
+                    <div key={phase.phase} className="relative h-full">
+                      {phase.avgEnergyBipolar !== null && (
+                        <span
+                          style={{ top: `${bipolarToTopPct(phase.avgEnergyBipolar)}%` }}
+                          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[#D48A45] border-2 border-white"
+                        />
+                      )}
+                      {phase.avgSymptomsBipolar !== null && (
+                        <span
+                          style={{ top: `${bipolarToTopPct(phase.avgSymptomsBipolar)}%` }}
+                          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-2.5 h-2.5 rounded-full bg-[#3B9679] border-2 border-white"
+                        />
+                      )}
+                      {phase.avgMoodBipolar !== null && (
+                        <span
+                          style={{ top: `${bipolarToTopPct(phase.avgMoodBipolar)}%` }}
+                          className="absolute left-1/2 -translate-x-1/2 -translate-y-1/2 w-3 h-3 rounded-full bg-[#8878AC] border-2 border-white"
+                        />
+                      )}
+                      <span className="absolute -bottom-5 left-1/2 -translate-x-1/2 text-[10px] text-[#57606F] whitespace-nowrap">
+                        {shortLabel}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5 mt-3">
+            {phaseData.map((phase) => (
+              <div
+                key={phase.phase}
+                className="rounded-xl bg-[#FCFAF9] border border-[#1F242D]/8 px-3 py-2 text-xs"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="font-medium text-[#1F242D] truncate">{phase.label}</span>
+                  <span className="text-[11px] text-[#57606F] tabular-nums shrink-0">
+                    {phase.days}d
+                  </span>
                 </div>
-              );
-            })}
+                <p className="text-[11px] text-[#57606F] tabular-nums mt-0.5">
+                  Humor {formatSigned(phase.avgMoodBipolar)} · Energía{' '}
+                  {formatSigned(phase.avgEnergyBipolar)} · Sínt.{' '}
+                  {formatSigned(phase.avgSymptomsBipolar)}
+                </p>
+              </div>
+            ))}
           </div>
         </section>
 
-        {/* Top Mood Words & Symptoms */}
+        {/* Qualitative Positive vs Negative Summary (Zero Bar Charts) */}
         <section
-          aria-label="Frecuencia de palabras de ánimo y síntomas del mes"
+          aria-label="Resumen cualitativo de aspectos positivos y negativos"
           className="rounded-3xl bg-white border border-[#1F242D]/8 p-5 sm:p-6 shadow-[0_1px_3px_rgba(31,36,45,0.04)]"
         >
-          <p className="text-xs font-medium text-[#1F5E4B]">Resumen del mes</p>
+          <p className="text-xs font-medium text-[#1F5E4B]">Lectura cualitativa del mes</p>
           <h3 className="text-lg font-medium text-[#1F242D] mt-0.5 mb-4">
-            Palabras y síntomas más frecuentes
+            Balance entre estados positivos y negativos
           </h3>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-            <div>
-              <p className="text-xs font-medium text-[#5A4C7C] mb-2.5">Estados de ánimo</p>
-              {trends.topMoodWords.length === 0 ? (
-                <p className="text-xs text-[#6B7280]">Aún no hay palabras registradas este mes.</p>
+          <div className="space-y-4">
+            <div className="rounded-2xl bg-[#EFF9F4]/65 border border-[#CDE9DC] p-4">
+              <p className="text-xs font-semibold text-[#1F5E4B] mb-2">
+                Zona superior · Aspectos positivos
+              </p>
+              {positiveWords.length === 0 ? (
+                <p className="text-xs text-[#57606F]">
+                  Sin estados positivos registrados aún este mes.
+                </p>
               ) : (
-                <div className="space-y-2.5">
-                  {trends.topMoodWords.map((item) => {
-                    const maxCount = trends.topMoodWords[0]?.count || 1;
-                    const pct = Math.round((item.count / maxCount) * 100);
-                    return (
-                      <div key={item.word}>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-[#1F242D]">{item.word}</span>
-                          <span className="font-mono tabular-nums text-[#57606F]">{item.count}d</span>
-                        </div>
-                        <div className="h-2 rounded-full bg-[#F3EFF8] overflow-hidden">
-                          <div
-                            style={{ width: `${pct}%` }}
-                            className="h-full rounded-full bg-[#8878AC]"
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                <ul className="space-y-1.5">
+                  {positiveWords.map((item) => (
+                    <li
+                      key={item.word}
+                      className="flex items-center justify-between text-xs text-[#1F242D]"
+                    >
+                      <span>{item.word}</span>
+                      <span className="font-mono tabular-nums text-[#1F5E4B]">
+                        {item.count} {item.count === 1 ? 'día' : 'días'} ({formatSigned(item.bipolarScore)})
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               )}
             </div>
 
-            <div>
-              <p className="text-xs font-medium text-[#1F5E4B] mb-2.5">Síntomas físicos</p>
-              {trends.topSymptoms.length === 0 ? (
-                <p className="text-xs text-[#6B7280]">Sin síntomas registrados en este periodo.</p>
+            <div className="rounded-2xl bg-[#FDF2F4]/75 border border-[#F3BCC8]/70 p-4">
+              <p className="text-xs font-semibold text-[#8F354D] mb-2">
+                Zona inferior · Aspectos negativos y síntomas
+              </p>
+              {negativeWords.length === 0 && trends.topSymptoms.length === 0 ? (
+                <p className="text-xs text-[#57606F]">
+                  Sin emociones negativas ni síntomas físicos registrados en este periodo.
+                </p>
               ) : (
                 <div className="space-y-2.5">
-                  {trends.topSymptoms.map((item) => {
-                    const maxCount = trends.topSymptoms[0]?.count || 1;
-                    const pct = Math.round((item.count / maxCount) * 100);
-                    return (
-                      <div key={item.name}>
-                        <div className="flex justify-between text-xs mb-1">
-                          <span className="text-[#1F242D]">{item.name}</span>
-                          <span className="font-mono tabular-nums text-[#57606F]">{item.count}d</span>
-                        </div>
-                        <div className="h-2 rounded-full bg-[#EFF9F4] overflow-hidden">
-                          <div
-                            style={{ width: `${pct}%` }}
-                            className="h-full rounded-full bg-[#52B592]"
-                          />
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {negativeWords.length > 0 && (
+                    <ul className="space-y-1.5">
+                      {negativeWords.map((item) => (
+                        <li
+                          key={item.word}
+                          className="flex items-center justify-between text-xs text-[#1F242D]"
+                        >
+                          <span>{item.word}</span>
+                          <span className="font-mono tabular-nums text-[#8F354D]">
+                            {item.count} {item.count === 1 ? 'día' : 'días'} ({formatSigned(item.bipolarScore)})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {trends.topSymptoms.length > 0 && (
+                    <ul className="space-y-1.5 pt-2 border-t border-[#8F354D]/15">
+                      {trends.topSymptoms.map((item) => (
+                        <li
+                          key={item.name}
+                          className="flex items-center justify-between text-xs text-[#1F242D]"
+                        >
+                          <span>{item.name}</span>
+                          <span className="font-mono tabular-nums text-[#8F354D]">
+                            {item.count} {item.count === 1 ? 'día' : 'días'}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
             </div>
