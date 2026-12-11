@@ -1,0 +1,8 @@
+{
+  "name": "Lúmina Ciclo",
+  "description": "Aplicación minimalista para gestionar el periodo menstrual, estados de ánimo en palabras, síntomas, recordatorios diarios y análisis clínico basado en evidencia.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

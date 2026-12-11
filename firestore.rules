@@ -1,0 +1,170 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'userId', 'cycleLengthDays', 'periodLengthDays', 'lastPeriodStart',
+        'reminderEnabled', 'reminderTime', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'cycleLengthDays', 'periodLengthDays', 'lastPeriodStart',
+        'reminderEnabled', 'reminderTime', 'createdAt', 'updatedAt'
+      ])
+      && data.userId is string && data.userId.size() <= 128 && data.userId == userId && data.userId == request.auth.uid
+      && data.cycleLengthDays is int && data.cycleLengthDays >= 20 && data.cycleLengthDays <= 45
+      && data.periodLengthDays is int && data.periodLengthDays >= 2 && data.periodLengthDays <= 10
+      && data.lastPeriodStart is string && data.lastPeriodStart.size() == 10 && data.lastPeriodStart.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+      && data.reminderEnabled is bool
+      && data.reminderTime is string && data.reminderTime.size() == 5 && data.reminderTime.matches('^[0-2][0-9]:[0-5][0-9]$')
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isAllowedMoodList(listVal) {
+      return listVal is list
+        && listVal.size() <= 5
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 32))
+        && listVal.hasOnly([
+          'Serena', 'Energética', 'Concentrada', 'Optimista', 'Equilibrada',
+          'Sensible', 'Melancólica', 'Irritada', 'Ansiosa', 'Cansada',
+          'Vulnerable', 'Motivada'
+        ]);
+    }
+
+    function isAllowedSymptomList(listVal) {
+      return listVal is list
+        && listVal.size() <= 8
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= 40))
+        && listVal.hasOnly([
+          'Cólicos', 'Dolor lumbar', 'Migraña', 'Fatiga',
+          'Hinchazón', 'Sensibilidad mamaria', 'Náuseas', 'Insomnio',
+          'Tensión muscular', 'Acné hormonal'
+        ]);
+    }
+
+    function isValidDailyLog(data, userId, logId) {
+      return data.keys().hasAll([
+        'userId', 'date', 'flow', 'moodWords', 'moodScore',
+        'symptoms', 'painLevel', 'note', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'userId', 'date', 'flow', 'moodWords', 'moodScore',
+        'symptoms', 'painLevel', 'note', 'createdAt', 'updatedAt'
+      ])
+      && data.userId is string && data.userId.size() <= 128 && data.userId == userId && data.userId == request.auth.uid
+      && data.date is string && data.date.size() == 10 && data.date == logId && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+      && data.flow is string && data.flow.size() <= 16 && data.flow in ['none', 'spotting', 'light', 'medium', 'heavy']
+      && isAllowedMoodList(data.moodWords)
+      && data.moodScore is int && data.moodScore >= 1 && data.moodScore <= 5
+      && isAllowedSymptomList(data.symptoms)
+      && data.painLevel is int && data.painLevel >= 0 && data.painLevel <= 5
+      && data.note is string && data.note.size() <= 600
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidAiReport(data, userId) {
+      return data.keys().hasAll(['userId', 'monthKey', 'summaryText', 'sources', 'createdAt'])
+      && data.keys().hasOnly(['userId', 'monthKey', 'summaryText', 'sources', 'createdAt'])
+      && data.userId is string && data.userId.size() <= 128 && data.userId == userId && data.userId == request.auth.uid
+      && data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^[0-9]{4}-[0-9]{2}$')
+      && data.summaryText is string && data.summaryText.size() >= 10 && data.summaryText.size() <= 8000
+      && data.sources is list && data.sources.size() <= 10 && (data.sources.size() == 0 || (data.sources[0] is string && data.sources[0].size() <= 500))
+      && data.createdAt is timestamp;
+    }
+
+    function hasValidParentUser(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.userId == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'cycleLengthDays', 'periodLengthDays', 'lastPeriodStart',
+          'reminderEnabled', 'reminderTime', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      match /dailyLogs/{logId} {
+        allow get: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(logId)
+          && isOwner(userId)
+          && isValidDailyLog(incoming(), userId, logId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && hasValidParentUser(userId);
+        allow update: if isValidId(userId)
+          && isValidId(logId)
+          && isOwner(userId)
+          && isValidDailyLog(incoming(), userId, logId)
+          && incoming().userId == existing().userId
+          && incoming().date == existing().date
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'flow', 'moodWords', 'moodScore', 'symptoms', 'painLevel', 'note', 'updatedAt'
+          ])
+          && hasValidParentUser(userId);
+        allow delete: if isValidId(userId) && isValidId(logId) && isOwner(userId);
+      }
+
+      match /aiReports/{reportId} {
+        allow get: if isValidId(userId) && isValidId(reportId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId) && resource.data.userId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(reportId)
+          && isOwner(userId)
+          && isValidAiReport(incoming(), userId)
+          && incoming().createdAt == request.time
+          && hasValidParentUser(userId);
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(reportId) && isOwner(userId);
+      }
+    }
+  }
+}

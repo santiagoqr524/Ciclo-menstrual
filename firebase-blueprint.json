@@ -1,0 +1,165 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Configuración personalizada del ciclo menstrual y recordatorios diarios de la usuaria.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "cycleLengthDays": {
+          "type": "integer"
+        },
+        "periodLengthDays": {
+          "type": "integer"
+        },
+        "lastPeriodStart": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "reminderEnabled": {
+          "type": "boolean"
+        },
+        "reminderTime": {
+          "type": "string",
+          "maxLength": 5,
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "cycleLengthDays",
+        "periodLengthDays",
+        "lastPeriodStart",
+        "reminderEnabled",
+        "reminderTime",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DailyLog": {
+      "title": "DailyLog",
+      "description": "Registro diario de flujo menstrual, palabras de estado de ánimo, síntomas físicos y nota reflexiva.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "flow": {
+          "type": "string",
+          "enum": ["none", "spotting", "light", "medium", "heavy"]
+        },
+        "moodWords": {
+          "type": "array"
+        },
+        "moodScore": {
+          "type": "integer"
+        },
+        "symptoms": {
+          "type": "array"
+        },
+        "painLevel": {
+          "type": "integer"
+        },
+        "note": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "date",
+        "flow",
+        "moodWords",
+        "moodScore",
+        "symptoms",
+        "painLevel",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AiReport": {
+      "title": "AiReport",
+      "description": "Resumen clínico mensual generado con inteligencia artificial y referencias científicas.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthKey": {
+          "type": "string",
+          "maxLength": 7,
+          "pattern": "^[0-9]{4}-[0-9]{2}$"
+        },
+        "summaryText": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "sources": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "monthKey",
+        "summaryText",
+        "sources",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Perfil de ciclo menstrual y preferencias de recordatorio de la usuaria."
+    },
+    "/users/{userId}/dailyLogs/{logId}": {
+      "schema": {
+        "$ref": "#/entities/DailyLog"
+      },
+      "description": "Registros diarios de flujo, palabras de estado de ánimo, síntomas y notas."
+    },
+    "/users/{userId}/aiReports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/AiReport"
+      },
+      "description": "Análisis mensuales generados por IA con citas científicas verificadas."
+    }
+  }
+}
